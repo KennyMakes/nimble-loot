@@ -1,19 +1,17 @@
 function nimbleLootReadCurrencyValue(actor, key) {
-  const paths = NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS[key] ?? [NIMBLE_LOOT_CURRENCY_PATHS[key]];
-  for (const path of paths) {
-    const value = foundry.utils.getProperty(actor, path);
-    if (value && typeof value === "object") continue;
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) return Math.max(0, Math.floor(numeric));
-  }
-  return 0;
+  const value = actor?.system?.currency?.[key];
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function nimbleLootActorHasCurrency(actor) {
+  return NIMBLE_LOOT_CURRENCY_KEYS.every((key) => nimbleLootReadCurrencyValue(actor, key) !== null);
 }
 
 function nimbleLootGetCurrency(actor) {
   return {
-    gp: nimbleLootReadCurrencyValue(actor, "gp"),
-    sp: nimbleLootReadCurrencyValue(actor, "sp"),
-    cp: nimbleLootReadCurrencyValue(actor, "cp")
+    gp: nimbleLootReadCurrencyValue(actor, "gp") ?? 0,
+    sp: nimbleLootReadCurrencyValue(actor, "sp") ?? 0,
+    cp: nimbleLootReadCurrencyValue(actor, "cp") ?? 0
   };
 }
 
@@ -62,80 +60,60 @@ async function nimbleLootSubtractLootCurrency(tokenOrDocument, currency) {
 }
 
 function nimbleLootHasCurrency(actor, requested) {
+  if (!nimbleLootActorHasCurrency(actor)) return false;
   const current = nimbleLootGetCurrency(actor);
   const normalized = nimbleLootNormalizeCurrency(requested);
   return current.gp >= normalized.gp && current.sp >= normalized.sp && current.cp >= normalized.cp;
 }
 
-function nimbleLootActorHasCurrencyField(actor, key) {
-  const paths = NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS[key] ?? [];
-  return paths.some((path) => foundry.utils.getProperty(actor, path) !== undefined);
+function nimbleLootAssertCanReceiveCurrency(actor) {
+  if (!nimbleLootActorHasCurrency(actor)) {
+    throw new Error(`${actor?.name ?? "Actor"} does not expose valid numeric GP/SP/CP currency fields. Nimble 0.11+ is required.`);
+  }
 }
 
-function nimbleLootCurrencyUpdatePayload(currency, actor = null) {
-  const normalized = nimbleLootNormalizeCurrency(currency);
+function nimbleLootCurrencyUpdatePayload(currency, actor) {
+  nimbleLootAssertCanReceiveCurrency(actor);
   const payload = {};
   for (const key of NIMBLE_LOOT_CURRENCY_KEYS) {
-    if (actor && !nimbleLootActorHasCurrencyField(actor, key) && normalized[key] === 0) continue;
-    payload[NIMBLE_LOOT_CURRENCY_PATHS[key]] = normalized[key];
+    if (!Number.isSafeInteger(currency?.[key]) || currency[key] < 0) throw new Error(`Invalid ${key.toUpperCase()} balance.`);
+    payload[NIMBLE_LOOT_CURRENCY_PATHS[key]] = currency[key];
   }
   return payload;
 }
 
-function nimbleLootAssertCanReceiveCurrency(actor, currency) {
-  if (!actor) throw new Error("No actor provided for currency update.");
-  const normalized = nimbleLootNormalizeCurrency(currency);
-  const missing = NIMBLE_LOOT_CURRENCY_KEYS.filter((key) => normalized[key] > 0 && !nimbleLootActorHasCurrencyField(actor, key));
-  if (missing.length) {
-    throw new Error(`${actor.name} does not expose ${missing.map((k) => k.toUpperCase()).join("/")} currency fields. Currency was not removed from the loot pile.`);
+async function nimbleLootPersistActorCurrency(actor, expected) {
+  await actor.update(nimbleLootCurrencyUpdatePayload(expected, actor));
+  const after = nimbleLootGetCurrency(actor);
+  if (!nimbleLootActorHasCurrency(actor) || NIMBLE_LOOT_CURRENCY_KEYS.some((key) => after[key] !== expected[key])) {
+    throw new Error(`Currency update did not persist on ${actor.name}. Expected ${nimbleLootFormatCurrency(expected)}, found ${nimbleLootFormatCurrency(after)}.`);
   }
-}
-
-function nimbleLootCurrencyMeetsExpected(actual, expected) {
-  const a = nimbleLootNormalizeCurrency(actual);
-  const e = nimbleLootNormalizeCurrency(expected);
-  return a.gp >= e.gp && a.sp >= e.sp && a.cp >= e.cp;
+  return after;
 }
 
 async function nimbleLootAddCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
+  nimbleLootAssertCanReceiveCurrency(actor);
   const current = nimbleLootGetCurrency(actor);
   const add = nimbleLootNormalizeCurrency(currency);
-  const next = {
+  return nimbleLootPersistActorCurrency(actor, {
     gp: current.gp + add.gp,
     sp: current.sp + add.sp,
     cp: current.cp + add.cp
-  };
-  await actor.update(nimbleLootCurrencyUpdatePayload(next, actor));
-
-  // Actor updates against Foundry data models can silently discard invalid paths.
-  // Verify before the loot pile currency is removed so coins cannot vanish.
-  const after = nimbleLootGetCurrency(actor);
-  if (!nimbleLootCurrencyMeetsExpected(after, next)) {
-    throw new Error(`Currency update did not persist on ${actor.name}. Expected ${nimbleLootFormatCurrency(next)}, found ${nimbleLootFormatCurrency(after)}.`);
-  }
-  return next;
+  });
 }
 
 async function nimbleLootSubtractCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
+  nimbleLootAssertCanReceiveCurrency(actor);
   const current = nimbleLootGetCurrency(actor);
   const subtract = nimbleLootNormalizeCurrency(currency);
-  if (!nimbleLootHasCurrency(actor, subtract)) {
-    throw new Error(`${actor.name} does not have enough currency.`);
-  }
-  const next = {
+  if (!nimbleLootHasCurrency(actor, subtract)) throw new Error(`${actor.name} does not have enough currency.`);
+  return nimbleLootPersistActorCurrency(actor, {
     gp: current.gp - subtract.gp,
     sp: current.sp - subtract.sp,
     cp: current.cp - subtract.cp
-  };
-  await actor.update(nimbleLootCurrencyUpdatePayload(next, actor));
-  return next;
+  });
 }
 
 async function nimbleLootSetCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
-  const normalized = nimbleLootNormalizeCurrency(currency);
-  await actor.update(nimbleLootCurrencyUpdatePayload(normalized, actor));
-  return normalized;
+  return nimbleLootPersistActorCurrency(actor, nimbleLootNormalizeCurrency(currency));
 }

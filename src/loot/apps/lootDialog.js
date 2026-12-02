@@ -151,6 +151,7 @@ function nimbleLootRenderCurrencySection(context) {
     <section class="nimble-loot-section">
       <div class="nimble-loot-section-title">Currency</div>
       <div class="nimble-loot-currency-pills">${pills}</div>
+      ${context.actorCurrencyAvailable ? `<p class="nimble-loot-muted">Your hero: ${nimbleLootPlayerEsc(context.actorCurrencyLabel)}</p>` : `<p class="nimble-loot-muted">${nimbleLootPlayerEsc(context.actorCurrencyLabel)}</p>`}
       ${currencyActions}
     </section>
   `;
@@ -342,11 +343,12 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       hasOpeningLog: openingLogLines.length > 0,
       currency,
       actorCurrency,
+      actorCurrencyAvailable: nimbleLootActorHasCurrency(actor),
       hasCurrency: !nimbleLootIsCurrencyEmpty(currency),
-      canLeaveCurrency: actor && !nimbleLootIsCurrencyEmpty(actorCurrency),
+      canLeaveCurrency: nimbleLootActorHasCurrency(actor) && !nimbleLootIsCurrencyEmpty(actorCurrency),
       currencyLabel: nimbleLootFormatCurrency(currency),
       currencyPills: NIMBLE_LOOT_CURRENCY_KEYS.map((key) => ({ key, label: key.toUpperCase(), value: currency[key] ?? 0, hasValue: (currency[key] ?? 0) > 0 })),
-      actorCurrencyLabel: actor ? nimbleLootFormatCurrency(actorCurrency) : "No hero selected",
+      actorCurrencyLabel: actor ? (nimbleLootActorHasCurrency(actor) ? nimbleLootFormatCurrency(actorCurrency) : "Currency unavailable") : "No hero selected",
       items,
       gridRows: grid.rows,
       gridColumns: grid.columns,
@@ -991,6 +993,7 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       }
 
       if (action === "takeCurrencyPortion") {
+        nimbleLootAssertCanReceiveCurrency(actor);
         const lootCurrency = nimbleLootGetLootCurrency(nimbleLootGetData(this.token));
         const currency = await this._promptCurrencyPortion({
           title: "Take Currency",
@@ -1002,6 +1005,7 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       }
 
       if (action === "leaveCurrencyPortion") {
+        nimbleLootAssertCanReceiveCurrency(actor);
         const actorCurrency = nimbleLootGetCurrency(actor);
         const currency = await this._promptCurrencyPortion({
           title: "Leave Currency",

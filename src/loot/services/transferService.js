@@ -102,6 +102,7 @@ async function nimbleLootTakeItem({ token, actor, itemId, quantity = 1, user = g
   if (!sourceItem || !nimbleLootIsLootItem(sourceItem)) throw new Error("That loot item could not be found.");
 
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
+  if (normalizedQuantity > nimbleLootGetItemQuantity(sourceItem)) throw new Error(`Not enough ${sourceItem.name} remains.`);
   await nimbleLootAddItemToActor(actor, sourceItem, normalizedQuantity);
   await nimbleLootReduceSourceItem(sourceItem, normalizedQuantity);
   const updated = await nimbleLootMarkDepletedIfEmpty(token);
@@ -137,6 +138,7 @@ async function nimbleLootLeaveCurrency({ token, actor, currency, user = game.use
 
   const normalized = nimbleLootNormalizeCurrency(currency);
   if (nimbleLootIsCurrencyEmpty(normalized)) throw new Error("No currency selected.");
+  nimbleLootAssertCanReceiveCurrency(actor);
   if (!nimbleLootHasCurrency(actor, normalized)) throw new Error(`${actor.name} does not have enough currency.`);
 
   await nimbleLootSubtractCurrency(actor, normalized);
@@ -217,11 +219,13 @@ async function nimbleLootSplitCurrencyEvenlyBetweenParty({ token, user = game.us
     throw new Error(`Not enough currency to split evenly between ${partyActors.length} heroes. Use Take Portion instead.`);
   }
 
+  // Validate every recipient first. Debit each successful share before starting
+  // the next recipient so a later actor failure does not duplicate prior shares.
+  for (const actor of partyActors) nimbleLootAssertCanReceiveCurrency(actor);
   for (const actor of partyActors) {
     await nimbleLootAddCurrency(actor, share);
+    await nimbleLootSubtractLootCurrency(token, share);
   }
-
-  await nimbleLootSubtractLootCurrency(token, distributed);
   const updated = await nimbleLootMarkDepletedIfEmpty(token);
   const message = `Split ${nimbleLootFormatCurrency(distributed)} evenly between ${partyActors.length} heroes (${nimbleLootFormatCurrency(share)} each${nimbleLootIsCurrencyEmpty(remainder) ? "" : `, ${nimbleLootFormatCurrency(remainder)} left behind`}).`;
   if (nimbleLootSetting("postRoutineLootReceiptsToChat")) await nimbleLootPostSimpleChat("Currency Split", message);
@@ -237,6 +241,8 @@ async function nimbleLootTakeAllVisibleLoot({ token, actor, user = game.user } =
   const lootActor = nimbleLootGetLootActor(token);
   if (!lootActor) throw new Error("This loot token has no actor contents.");
 
+  const currency = nimbleLootGetLootCurrency(data);
+  if (!nimbleLootIsCurrencyEmpty(currency)) nimbleLootAssertCanReceiveCurrency(actor);
   const items = nimbleLootGetVisibleLootItems(token, data);
   for (const item of items) {
     const quantity = nimbleLootGetItemQuantity(item);
@@ -244,7 +250,6 @@ async function nimbleLootTakeAllVisibleLoot({ token, actor, user = game.user } =
     await nimbleLootReduceSourceItem(item, quantity);
   }
 
-  const currency = nimbleLootGetLootCurrency(data);
   if (!nimbleLootIsCurrencyEmpty(currency)) {
     if (!nimbleLootHasLootCurrency(token, currency)) throw new Error("This loot pile does not have enough currency.");
     await nimbleLootAddCurrency(actor, currency);

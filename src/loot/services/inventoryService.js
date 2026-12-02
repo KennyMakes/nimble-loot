@@ -26,11 +26,11 @@ function nimbleLootGetLootActor(tokenOrDocument) {
 }
 
 function nimbleLootHasQuantityField(item) {
-  return foundry.utils.hasProperty(item, NIMBLE_LOOT_ITEM_QUANTITY_PATH);
+  return typeof item?.system?.quantity === "number" && Number.isFinite(item.system.quantity);
 }
 
 function nimbleLootGetItemQuantity(item) {
-  const raw = foundry.utils.getProperty(item, NIMBLE_LOOT_ITEM_QUANTITY_PATH);
+  const raw = item?.system?.quantity;
   const numeric = Number(raw);
   if (!Number.isFinite(numeric)) return 1;
   return Math.max(0, Math.floor(numeric));
@@ -60,8 +60,8 @@ function nimbleLootItemsAreStackCompatible(existingItem, itemData) {
   if (existingItem.type !== itemData.type) return false;
   if (String(existingItem.name ?? "").trim().toLowerCase() !== String(itemData.name ?? "").trim().toLowerCase()) return false;
   if (!nimbleLootHasQuantityField(existingItem)) return false;
-  const existingObjectType = String(foundry.utils.getProperty(existingItem, "system.objectType") ?? "");
-  const incomingObjectType = String(foundry.utils.getProperty(itemData, "system.objectType") ?? "");
+  const existingObjectType = String(existingItem?.system?.objectType ?? "");
+  const incomingObjectType = String(itemData?.system?.objectType ?? "");
   return existingObjectType === incomingObjectType;
 }
 
@@ -73,6 +73,10 @@ async function nimbleLootAddItemToActor(actor, sourceItem, quantity = 1) {
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
   const itemData = sourceItem.toObject ? sourceItem.toObject() : foundry.utils.deepClone(sourceItem);
   const preparedData = nimbleLootSetItemDataQuantity(itemData, normalizedQuantity);
+  // New embedded items belong to the destination actor, not the source document.
+  for (const key of ["_id", "folder", "sort", "ownership", "_stats"]) delete preparedData[key];
+  // Nimble 0.11 containerId refers to an item on the *source* actor.
+  if (typeof preparedData.system?.containerId === "string") preparedData.system.containerId = "";
   const existingStack = nimbleLootFindMatchingStack(actor, preparedData);
 
   if (existingStack) {

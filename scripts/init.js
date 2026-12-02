@@ -66,21 +66,12 @@ const NIMBLE_LOOT_SKILLS = Object.freeze([
 ]);
 
 const NIMBLE_LOOT_CURRENCY_KEYS = Object.freeze(["gp", "sp", "cp"]);
-// Nimble player character sheets store currency as value objects.
-// Nimble NPC/loot actors do not expose currency, so loot currency lives on token flags.
-// Actor currency writes must use the .value paths used by Nimble Shop.
+// Nimble 0.11+ stores denominations as direct numeric fields on character actors.
+// Loot currency itself remains on scene token flags, not on the backing NPC actor.
 const NIMBLE_LOOT_CURRENCY_PATHS = Object.freeze({
-  gp: "system.currency.gp.value",
-  sp: "system.currency.sp.value",
-  cp: "system.currency.cp.value"
-});
-
-// Read .value first for player characters, then tolerate direct numeric paths
-// for older/alternate shapes without writing to those shapes.
-const NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS = Object.freeze({
-  gp: ["system.currency.gp.value", "system.currency.gp"],
-  sp: ["system.currency.sp.value", "system.currency.sp"],
-  cp: ["system.currency.cp.value", "system.currency.cp"]
+  gp: "system.currency.gp",
+  sp: "system.currency.sp",
+  cp: "system.currency.cp"
 });
 
 const NIMBLE_LOOT_ITEM_QUANTITY_PATH = "system.quantity";
@@ -1313,21 +1304,19 @@ function nimbleLootAssertInteractionDistance(tokenOrDocument, actor, user = game
 
 // === Nimble Loot: currency service ===
 function nimbleLootReadCurrencyValue(actor, key) {
-  const paths = NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS[key] ?? [NIMBLE_LOOT_CURRENCY_PATHS[key]];
-  for (const path of paths) {
-    const value = foundry.utils.getProperty(actor, path);
-    if (value && typeof value === "object") continue;
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) return Math.max(0, Math.floor(numeric));
-  }
-  return 0;
+  const value = actor?.system?.currency?.[key];
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function nimbleLootActorHasCurrency(actor) {
+  return NIMBLE_LOOT_CURRENCY_KEYS.every((key) => nimbleLootReadCurrencyValue(actor, key) !== null);
 }
 
 function nimbleLootGetCurrency(actor) {
   return {
-    gp: nimbleLootReadCurrencyValue(actor, "gp"),
-    sp: nimbleLootReadCurrencyValue(actor, "sp"),
-    cp: nimbleLootReadCurrencyValue(actor, "cp")
+    gp: nimbleLootReadCurrencyValue(actor, "gp") ?? 0,
+    sp: nimbleLootReadCurrencyValue(actor, "sp") ?? 0,
+    cp: nimbleLootReadCurrencyValue(actor, "cp") ?? 0
   };
 }
 
@@ -1376,82 +1365,62 @@ async function nimbleLootSubtractLootCurrency(tokenOrDocument, currency) {
 }
 
 function nimbleLootHasCurrency(actor, requested) {
+  if (!nimbleLootActorHasCurrency(actor)) return false;
   const current = nimbleLootGetCurrency(actor);
   const normalized = nimbleLootNormalizeCurrency(requested);
   return current.gp >= normalized.gp && current.sp >= normalized.sp && current.cp >= normalized.cp;
 }
 
-function nimbleLootActorHasCurrencyField(actor, key) {
-  const paths = NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS[key] ?? [];
-  return paths.some((path) => foundry.utils.getProperty(actor, path) !== undefined);
+function nimbleLootAssertCanReceiveCurrency(actor) {
+  if (!nimbleLootActorHasCurrency(actor)) {
+    throw new Error(`${actor?.name ?? "Actor"} does not expose valid numeric GP/SP/CP currency fields. Nimble 0.11+ is required.`);
+  }
 }
 
-function nimbleLootCurrencyUpdatePayload(currency, actor = null) {
-  const normalized = nimbleLootNormalizeCurrency(currency);
+function nimbleLootCurrencyUpdatePayload(currency, actor) {
+  nimbleLootAssertCanReceiveCurrency(actor);
   const payload = {};
   for (const key of NIMBLE_LOOT_CURRENCY_KEYS) {
-    if (actor && !nimbleLootActorHasCurrencyField(actor, key) && normalized[key] === 0) continue;
-    payload[NIMBLE_LOOT_CURRENCY_PATHS[key]] = normalized[key];
+    if (!Number.isSafeInteger(currency?.[key]) || currency[key] < 0) throw new Error(`Invalid ${key.toUpperCase()} balance.`);
+    payload[NIMBLE_LOOT_CURRENCY_PATHS[key]] = currency[key];
   }
   return payload;
 }
 
-function nimbleLootAssertCanReceiveCurrency(actor, currency) {
-  if (!actor) throw new Error("No actor provided for currency update.");
-  const normalized = nimbleLootNormalizeCurrency(currency);
-  const missing = NIMBLE_LOOT_CURRENCY_KEYS.filter((key) => normalized[key] > 0 && !nimbleLootActorHasCurrencyField(actor, key));
-  if (missing.length) {
-    throw new Error(`${actor.name} does not expose ${missing.map((k) => k.toUpperCase()).join("/")} currency fields. Currency was not removed from the loot pile.`);
+async function nimbleLootPersistActorCurrency(actor, expected) {
+  await actor.update(nimbleLootCurrencyUpdatePayload(expected, actor));
+  const after = nimbleLootGetCurrency(actor);
+  if (!nimbleLootActorHasCurrency(actor) || NIMBLE_LOOT_CURRENCY_KEYS.some((key) => after[key] !== expected[key])) {
+    throw new Error(`Currency update did not persist on ${actor.name}. Expected ${nimbleLootFormatCurrency(expected)}, found ${nimbleLootFormatCurrency(after)}.`);
   }
-}
-
-function nimbleLootCurrencyMeetsExpected(actual, expected) {
-  const a = nimbleLootNormalizeCurrency(actual);
-  const e = nimbleLootNormalizeCurrency(expected);
-  return a.gp >= e.gp && a.sp >= e.sp && a.cp >= e.cp;
+  return after;
 }
 
 async function nimbleLootAddCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
+  nimbleLootAssertCanReceiveCurrency(actor);
   const current = nimbleLootGetCurrency(actor);
   const add = nimbleLootNormalizeCurrency(currency);
-  const next = {
+  return nimbleLootPersistActorCurrency(actor, {
     gp: current.gp + add.gp,
     sp: current.sp + add.sp,
     cp: current.cp + add.cp
-  };
-  await actor.update(nimbleLootCurrencyUpdatePayload(next, actor));
-
-  // Actor updates against Foundry data models can silently discard invalid paths.
-  // Verify before the loot pile currency is removed so coins cannot vanish.
-  const after = nimbleLootGetCurrency(actor);
-  if (!nimbleLootCurrencyMeetsExpected(after, next)) {
-    throw new Error(`Currency update did not persist on ${actor.name}. Expected ${nimbleLootFormatCurrency(next)}, found ${nimbleLootFormatCurrency(after)}.`);
-  }
-  return next;
+  });
 }
 
 async function nimbleLootSubtractCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
+  nimbleLootAssertCanReceiveCurrency(actor);
   const current = nimbleLootGetCurrency(actor);
   const subtract = nimbleLootNormalizeCurrency(currency);
-  if (!nimbleLootHasCurrency(actor, subtract)) {
-    throw new Error(`${actor.name} does not have enough currency.`);
-  }
-  const next = {
+  if (!nimbleLootHasCurrency(actor, subtract)) throw new Error(`${actor.name} does not have enough currency.`);
+  return nimbleLootPersistActorCurrency(actor, {
     gp: current.gp - subtract.gp,
     sp: current.sp - subtract.sp,
     cp: current.cp - subtract.cp
-  };
-  await actor.update(nimbleLootCurrencyUpdatePayload(next, actor));
-  return next;
+  });
 }
 
 async function nimbleLootSetCurrency(actor, currency) {
-  nimbleLootAssertCanReceiveCurrency(actor, currency);
-  const normalized = nimbleLootNormalizeCurrency(currency);
-  await actor.update(nimbleLootCurrencyUpdatePayload(normalized, actor));
-  return normalized;
+  return nimbleLootPersistActorCurrency(actor, nimbleLootNormalizeCurrency(currency));
 }
 
 // === Nimble Loot: inventory service ===
@@ -1483,11 +1452,11 @@ function nimbleLootGetLootActor(tokenOrDocument) {
 }
 
 function nimbleLootHasQuantityField(item) {
-  return foundry.utils.hasProperty(item, NIMBLE_LOOT_ITEM_QUANTITY_PATH);
+  return typeof item?.system?.quantity === "number" && Number.isFinite(item.system.quantity);
 }
 
 function nimbleLootGetItemQuantity(item) {
-  const raw = foundry.utils.getProperty(item, NIMBLE_LOOT_ITEM_QUANTITY_PATH);
+  const raw = item?.system?.quantity;
   const numeric = Number(raw);
   if (!Number.isFinite(numeric)) return 1;
   return Math.max(0, Math.floor(numeric));
@@ -1517,8 +1486,8 @@ function nimbleLootItemsAreStackCompatible(existingItem, itemData) {
   if (existingItem.type !== itemData.type) return false;
   if (String(existingItem.name ?? "").trim().toLowerCase() !== String(itemData.name ?? "").trim().toLowerCase()) return false;
   if (!nimbleLootHasQuantityField(existingItem)) return false;
-  const existingObjectType = String(foundry.utils.getProperty(existingItem, "system.objectType") ?? "");
-  const incomingObjectType = String(foundry.utils.getProperty(itemData, "system.objectType") ?? "");
+  const existingObjectType = String(existingItem?.system?.objectType ?? "");
+  const incomingObjectType = String(itemData?.system?.objectType ?? "");
   return existingObjectType === incomingObjectType;
 }
 
@@ -1530,6 +1499,10 @@ async function nimbleLootAddItemToActor(actor, sourceItem, quantity = 1) {
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
   const itemData = sourceItem.toObject ? sourceItem.toObject() : foundry.utils.deepClone(sourceItem);
   const preparedData = nimbleLootSetItemDataQuantity(itemData, normalizedQuantity);
+  // New embedded items belong to the destination actor, not the source document.
+  for (const key of ["_id", "folder", "sort", "ownership", "_stats"]) delete preparedData[key];
+  // Nimble 0.11 containerId refers to an item on the *source* actor.
+  if (typeof preparedData.system?.containerId === "string") preparedData.system.containerId = "";
   const existingStack = nimbleLootFindMatchingStack(actor, preparedData);
 
   if (existingStack) {
@@ -2288,6 +2261,7 @@ async function nimbleLootTakeItem({ token, actor, itemId, quantity = 1, user = g
   if (!sourceItem || !nimbleLootIsLootItem(sourceItem)) throw new Error("That loot item could not be found.");
 
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
+  if (normalizedQuantity > nimbleLootGetItemQuantity(sourceItem)) throw new Error(`Not enough ${sourceItem.name} remains.`);
   await nimbleLootAddItemToActor(actor, sourceItem, normalizedQuantity);
   await nimbleLootReduceSourceItem(sourceItem, normalizedQuantity);
   const updated = await nimbleLootMarkDepletedIfEmpty(token);
@@ -2323,6 +2297,7 @@ async function nimbleLootLeaveCurrency({ token, actor, currency, user = game.use
 
   const normalized = nimbleLootNormalizeCurrency(currency);
   if (nimbleLootIsCurrencyEmpty(normalized)) throw new Error("No currency selected.");
+  nimbleLootAssertCanReceiveCurrency(actor);
   if (!nimbleLootHasCurrency(actor, normalized)) throw new Error(`${actor.name} does not have enough currency.`);
 
   await nimbleLootSubtractCurrency(actor, normalized);
@@ -2403,11 +2378,13 @@ async function nimbleLootSplitCurrencyEvenlyBetweenParty({ token, user = game.us
     throw new Error(`Not enough currency to split evenly between ${partyActors.length} heroes. Use Take Portion instead.`);
   }
 
+  // Validate every recipient first. Debit each successful share before starting
+  // the next recipient so a later actor failure does not duplicate prior shares.
+  for (const actor of partyActors) nimbleLootAssertCanReceiveCurrency(actor);
   for (const actor of partyActors) {
     await nimbleLootAddCurrency(actor, share);
+    await nimbleLootSubtractLootCurrency(token, share);
   }
-
-  await nimbleLootSubtractLootCurrency(token, distributed);
   const updated = await nimbleLootMarkDepletedIfEmpty(token);
   const message = `Split ${nimbleLootFormatCurrency(distributed)} evenly between ${partyActors.length} heroes (${nimbleLootFormatCurrency(share)} each${nimbleLootIsCurrencyEmpty(remainder) ? "" : `, ${nimbleLootFormatCurrency(remainder)} left behind`}).`;
   if (nimbleLootSetting("postRoutineLootReceiptsToChat")) await nimbleLootPostSimpleChat("Currency Split", message);
@@ -2423,6 +2400,8 @@ async function nimbleLootTakeAllVisibleLoot({ token, actor, user = game.user } =
   const lootActor = nimbleLootGetLootActor(token);
   if (!lootActor) throw new Error("This loot token has no actor contents.");
 
+  const currency = nimbleLootGetLootCurrency(data);
+  if (!nimbleLootIsCurrencyEmpty(currency)) nimbleLootAssertCanReceiveCurrency(actor);
   const items = nimbleLootGetVisibleLootItems(token, data);
   for (const item of items) {
     const quantity = nimbleLootGetItemQuantity(item);
@@ -2430,7 +2409,6 @@ async function nimbleLootTakeAllVisibleLoot({ token, actor, user = game.user } =
     await nimbleLootReduceSourceItem(item, quantity);
   }
 
-  const currency = nimbleLootGetLootCurrency(data);
   if (!nimbleLootIsCurrencyEmpty(currency)) {
     if (!nimbleLootHasLootCurrency(token, currency)) throw new Error("This loot pile does not have enough currency.");
     await nimbleLootAddCurrency(actor, currency);
@@ -2824,6 +2802,7 @@ function nimbleLootRenderCurrencySection(context) {
     <section class="nimble-loot-section">
       <div class="nimble-loot-section-title">Currency</div>
       <div class="nimble-loot-currency-pills">${pills}</div>
+      ${context.actorCurrencyAvailable ? `<p class="nimble-loot-muted">Your hero: ${nimbleLootPlayerEsc(context.actorCurrencyLabel)}</p>` : `<p class="nimble-loot-muted">${nimbleLootPlayerEsc(context.actorCurrencyLabel)}</p>`}
       ${currencyActions}
     </section>
   `;
@@ -3015,11 +2994,12 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       hasOpeningLog: openingLogLines.length > 0,
       currency,
       actorCurrency,
+      actorCurrencyAvailable: nimbleLootActorHasCurrency(actor),
       hasCurrency: !nimbleLootIsCurrencyEmpty(currency),
-      canLeaveCurrency: actor && !nimbleLootIsCurrencyEmpty(actorCurrency),
+      canLeaveCurrency: nimbleLootActorHasCurrency(actor) && !nimbleLootIsCurrencyEmpty(actorCurrency),
       currencyLabel: nimbleLootFormatCurrency(currency),
       currencyPills: NIMBLE_LOOT_CURRENCY_KEYS.map((key) => ({ key, label: key.toUpperCase(), value: currency[key] ?? 0, hasValue: (currency[key] ?? 0) > 0 })),
-      actorCurrencyLabel: actor ? nimbleLootFormatCurrency(actorCurrency) : "No hero selected",
+      actorCurrencyLabel: actor ? (nimbleLootActorHasCurrency(actor) ? nimbleLootFormatCurrency(actorCurrency) : "Currency unavailable") : "No hero selected",
       items,
       gridRows: grid.rows,
       gridColumns: grid.columns,
@@ -3664,6 +3644,7 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       }
 
       if (action === "takeCurrencyPortion") {
+        nimbleLootAssertCanReceiveCurrency(actor);
         const lootCurrency = nimbleLootGetLootCurrency(nimbleLootGetData(this.token));
         const currency = await this._promptCurrencyPortion({
           title: "Take Currency",
@@ -3675,6 +3656,7 @@ class NimbleLootDialog extends NimbleLootSvelteApplicationMixin(NimbleLootApplic
       }
 
       if (action === "leaveCurrencyPortion") {
+        nimbleLootAssertCanReceiveCurrency(actor);
         const actorCurrency = nimbleLootGetCurrency(actor);
         const currency = await this._promptCurrencyPortion({
           title: "Leave Currency",
@@ -4759,7 +4741,8 @@ function nimbleLootPrepareDroppedItemData(item, quantity = 1) {
   if (!itemData.system || typeof itemData.system !== "object") itemData.system = {};
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
   foundry.utils.setProperty(itemData, NIMBLE_LOOT_ITEM_QUANTITY_PATH, normalizedQuantity);
-  delete itemData._id;
+  for (const key of ["_id", "folder", "sort", "ownership", "_stats"]) delete itemData[key];
+  if (typeof itemData.system?.containerId === "string") itemData.system.containerId = "";
   return itemData;
 }
 
@@ -4846,6 +4829,9 @@ async function nimbleLootCreatePileFromItemDrop({ item, itemUuid = null, x, y, s
     name: pileName,
     actorId: baseActor.id,
     actorLink: false,
+    width: 0.5,
+    height: 0.5,
+    depth: 0.5,
     x: Math.round(Number(x) || 0),
     y: Math.round(Number(y) || 0),
     texture: { src: resolvedItem.img || baseActor.img || "icons/svg/chest.svg" },

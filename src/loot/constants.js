@@ -65,21 +65,12 @@ const NIMBLE_LOOT_SKILLS = Object.freeze([
 ]);
 
 const NIMBLE_LOOT_CURRENCY_KEYS = Object.freeze(["gp", "sp", "cp"]);
-// Nimble player character sheets store currency as value objects.
-// Nimble NPC/loot actors do not expose currency, so loot currency lives on token flags.
-// Actor currency writes must use the .value paths used by Nimble Shop.
+// Nimble 0.11+ stores denominations as direct numeric fields on character actors.
+// Loot currency itself remains on scene token flags, not on the backing NPC actor.
 const NIMBLE_LOOT_CURRENCY_PATHS = Object.freeze({
-  gp: "system.currency.gp.value",
-  sp: "system.currency.sp.value",
-  cp: "system.currency.cp.value"
-});
-
-// Read .value first for player characters, then tolerate direct numeric paths
-// for older/alternate shapes without writing to those shapes.
-const NIMBLE_LOOT_CURRENCY_FALLBACK_PATHS = Object.freeze({
-  gp: ["system.currency.gp.value", "system.currency.gp"],
-  sp: ["system.currency.sp.value", "system.currency.sp"],
-  cp: ["system.currency.cp.value", "system.currency.cp"]
+  gp: "system.currency.gp",
+  sp: "system.currency.sp",
+  cp: "system.currency.cp"
 });
 
 const NIMBLE_LOOT_ITEM_QUANTITY_PATH = "system.quantity";

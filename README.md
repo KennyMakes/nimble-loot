@@ -4,9 +4,9 @@ A focused, dialog-first loot and container module for the **Nimble** Foundry VTT
 
 Nimble Loot gives GMs a lighter, Nimble-native alternative to broad item-pile modules when all you really need is table-friendly loot piles, containers, locked boxes, grid containers, currency handling, and trap-aware interaction.
 
-> Current release: `v0.2.1`  
-> Foundry compatibility: `v13`  
-> System compatibility: `nimble`
+> Current release candidate: `v0.2.2`  
+> Foundry compatibility target: `v14`  
+> System compatibility: Nimble `0.11.0+`
 
 ---
 
@@ -21,7 +21,6 @@ The module is intentionally **not** a full recreation of Item Piles. It is small
 ## Core Profiles
 
 ### Loot Pile
-<img width="517" height="523" alt="image" src="https://github.com/user-attachments/assets/7ab16fc2-0a26-4cd3-a431-3af19fc50f63" />
 
 Loose treasure, dropped gear, corpses, sacks, battlefield loot, or anything that should disappear once emptied.
 
@@ -30,7 +29,6 @@ Loose treasure, dropped gear, corpses, sacks, battlefield loot, or anything that
 - Empty loot-pile tokens delete themselves from the canvas.
 
 ### Container - List
-<img width="576" height="704" alt="image" src="https://github.com/user-attachments/assets/90e1f66c-0b1c-472b-9184-4fbb7d7701fc" />
 
 A reusable container shown as a clean list.
 
@@ -39,7 +37,6 @@ A reusable container shown as a clean list.
 - Players and GMs can add new items or currency later.
 
 ### Container - Grid
-<img width="439" height="648" alt="image" src="https://github.com/user-attachments/assets/a43f6400-4632-47c8-b873-1e8a12402751" />
 
 A reusable slotted container shown as a tile grid.
 
@@ -119,7 +116,7 @@ FoundryVTT/Data/modules/nimble-loot/
    - default token disposition
    - border highlight behavior
    - trap RollTable folder
-4. Drag a Nimble `object` item onto the canvas to create a loot pile.
+4. Drag a Nimble `object` item onto the canvas to create a loot pile (defaults to 0.5 × 0.5 × 0.5 grid spaces; resize individual tokens as desired).
 5. Use your chosen interaction trigger to open the GM config dialog.
 6. Choose a profile:
    - Loot Pile
@@ -321,10 +318,10 @@ Planned or possible future work:
 
 Nimble Loot is designed for:
 
-- Foundry VTT v13
-- Nimble system v0.8.x
+- Foundry VTT v14
+- Nimble system 0.11.0 or newer
 
-Earlier versions may work, but are not the target release environment.
+The v0.2.2 build targets Foundry 14.367 / Nimble 0.11.1. The maintainer confirmed the compatibility and transfer workflows in live Foundry testing; the new half-space loot token default requires a final live check. Older Foundry and Nimble versions are not supported by this build.
 
 ---
 

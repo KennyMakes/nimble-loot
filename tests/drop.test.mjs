@@ -1,0 +1,20 @@
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('Creating a new loot pile explicitly sets all three grid dimensions to half a space', async()=>{
+  let created, embedded;
+  const actor={id:'shared-loot',img:'icons/svg/chest.svg',getFlag:()=>true};
+  const token={actor:{isToken:true,createEmbeddedDocuments:async(type,items)=>{assert.equal(type,'Item');embedded=items;}}};
+  const scene={createEmbeddedDocuments:async(type,docs)=>{assert.equal(type,'Token');created=docs[0];return [token];}};
+  const sandbox={game:{user:{isGM:true},actors:[actor]},canvas:{scene},foundry:{utils:{setProperty:(o,p,v)=>{const keys=p.split('.');const last=keys.pop();for(const key of keys)o=o[key]??={};o[last]=v;}}},nimbleLootIsLootItem:()=>true,nimbleLootGetItemQuantity:()=>1,nimbleLootCreateDefaultData:()=>({config:{highlight:{}},state:{}}),nimbleLootSetting:()=>undefined,nimbleLootNotify:()=>{},nimbleLootBroadcastRefresh:()=>{}};
+  vm.createContext(sandbox);
+  vm.runInContext(read('src/loot/constants.js')+'\n'+read('src/loot/services/dropService.js')+'\nglobalThis.createPile = nimbleLootCreatePileFromItemDrop;',sandbox);
+  const item={documentName:'Item',name:'Treasure',img:'icons/svg/chest.svg',toObject:()=>({name:'Treasure',system:{quantity:1}})};
+  const result=await sandbox.createPile({item,x:150,y:250,scene});
+  assert.deepEqual([created.width,created.height,created.depth],[0.5,0.5,0.5]);
+  assert.deepEqual([created.x,created.y],[150,250]);
+  assert.equal(created.actorLink,false);assert.equal(created.actorId,actor.id);
+  assert.equal(embedded[0].system.quantity,1);assert.equal(result.token,token);
+});

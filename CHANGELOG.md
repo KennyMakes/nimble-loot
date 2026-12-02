@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.2 — Foundry V14 / Nimble 0.11 compatibility (release candidate)
+
+- Use native flat GP/SP/CP actor currency fields; remove legacy `.value` paths.
+- Validate actor currency and verify both credits and debits before modifying loot currency.
+- Validate party members before splitting and debit completed shares individually.
+- Read item quantity/object type directly; strip source metadata and source container references on item transfers.
+- Prevent taking more of an item than is available.
+- Clarify unavailable actor currency in the player dialog.
+- Require Foundry V14 and Nimble 0.11.0 or newer. Existing loot token flags are unchanged.
+- New loot piles created from canvas item drops default to 0.5 × 0.5 × 0.5 grid spaces; existing tokens are unchanged.
+- Compatibility and transfer workflows passed maintainer live testing on Foundry 14.367 / Nimble 0.11.1 before the token-size adjustment; the new size default requires a final live check.
+
 ## v0.2.1
 
 ### Accessibility and interaction

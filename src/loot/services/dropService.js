@@ -132,7 +132,8 @@ function nimbleLootPrepareDroppedItemData(item, quantity = 1) {
   if (!itemData.system || typeof itemData.system !== "object") itemData.system = {};
   const normalizedQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
   foundry.utils.setProperty(itemData, NIMBLE_LOOT_ITEM_QUANTITY_PATH, normalizedQuantity);
-  delete itemData._id;
+  for (const key of ["_id", "folder", "sort", "ownership", "_stats"]) delete itemData[key];
+  if (typeof itemData.system?.containerId === "string") itemData.system.containerId = "";
   return itemData;
 }
 
@@ -219,6 +220,9 @@ async function nimbleLootCreatePileFromItemDrop({ item, itemUuid = null, x, y, s
     name: pileName,
     actorId: baseActor.id,
     actorLink: false,
+    width: 0.5,
+    height: 0.5,
+    depth: 0.5,
     x: Math.round(Number(x) || 0),
     y: Math.round(Number(y) || 0),
     texture: { src: resolvedItem.img || baseActor.img || "icons/svg/chest.svg" },
